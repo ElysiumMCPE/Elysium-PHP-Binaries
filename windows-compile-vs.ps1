@@ -1,7 +1,7 @@
 ﻿$ErrorActionPreference="Stop"
 $ProgressPreference="SilentlyContinue"
 
-$PHP_VERSIONS=@("8.1.34", "8.2.30", "8.3.29", "8.4.16", "8.5.0")
+$PHP_VERSIONS=@("8.5.13")
 
 $PHP_SDK_VER="2.4.0"
 $ARCH="x64"
@@ -17,7 +17,7 @@ $LIBDEFLATE_VER="96836d7d9d10e3e0d53e6edb54eb908514e336c4" #1.24 - see above not
 $PHP_PMMPTHREAD_VER="6.3.0"
 $PHP_YAML_VER="2.3.0"
 $PHP_CHUNKUTILS2_VER="0.3.5"
-$PHP_IGBINARY_VER="3.2.16"
+$PHP_IGBINARY_VER="3.2.17RC1"
 $PHP_LEVELDB_VER="88071eb1b1eae96af043229104b9d813f7cbe40c" #release not tagged
 $PHP_CRYPTO_VER="999b3c7edbc7f8ca4fdeb0bb4bbae488ad0daf07" #release not tagged
 $PHP_RECURSIONGUARD_VER="0.1.0"
@@ -28,7 +28,6 @@ $PHP_XDEBUG_VER="3.5.0"
 $PHP_ARRAYDEBUG_VER="0.2.1"
 $PHP_ENCODING_VER="1.0.0"
 
-$PHP_IGBINARY_VER_PHP85="3.2.17RC1"
 
 function pm-echo {
     param ([string] $message)
@@ -151,7 +150,7 @@ function php-version-id {
 
 $PREFERRED_PHP_VERSION_BASE=""
 switch ($env:PM_VERSION_MAJOR) {
-    5 { $PREFERRED_PHP_VERSION_BASE="8.2" }
+    5 { $PREFERRED_PHP_VERSION_BASE="8.5" }
     $null { pm-fatal-error "Please specify PocketMine-MP major version by setting the PM_VERSION_MAJOR environment variable" }
     default { pm-fatal-error "PocketMine-MP $PM_VERSION_MAJOR is not supported by this version of the build script" }
 }
@@ -174,7 +173,7 @@ foreach ($version in $PHP_VERSIONS) {
 }
 if ($PHP_VER -eq "") {
     pm-echo-error "Unsupported PHP base version $PHP_VERSION_BASE"
-    pm-echo-error "Example inputs: 8.2, 8.3"
+    pm-echo-error "Example input: 8.5"
     exit 1
 }
 
@@ -184,41 +183,16 @@ $PHP_DISPLAY_VER="$PHP_VER"
 
 $CMAKE_TARGET="Visual Studio 17 2022"
 
-$VC_VER=""
-$SDL_TOOLSET_FLAG=""
+$VC_VER="vs17"
+$SDK_TOOLSET_FLAG=""
 $CMAKE_TOOLSET_FLAG=""
 
 $PHP_VERSION_ID = php-version-id $PHP_VER
-if ($PHP_VERSION_ID -ge 80400) {
-    $VC_VER="vs17"
-    $SDK_TOOLSET_FLAG=""
-    $CMAKE_TOOLSET_FLAG=""
-} else {
-    #technically it's fine to build <8.4 with vs17, but this would make the binaries ABI-incompatible with community prebuilt extensions
-    $VC_VER="vs16"
-    $SDK_TOOLSET_FLAG="-s=14.29"
-    $CMAKE_TOOLSET_FLAG="-T v142"
-}
 
 pm-echo "Selected PHP $PHP_VER ($PHP_VERSION_ID), SDK target $VC_VER ($SDK_TOOLSET_FLAG), CMake target $CMAKE_TARGET ($CMAKE_TOOLSET_FLAG)"
 
-if ($PHP_VERSION_ID -ge 80500) {
-    $PHP_IGBINARY_VER=$PHP_IGBINARY_VER_PHP85
-}
-$PHP_JIT_ENABLE_ARG="no"
-if ($PHP_VERSION_ID -ge 80400 -or $env:PHP_JIT_SUPPORT -eq 1) {
-    $PHP_JIT_ENABLE_ARG="yes"
-}
-
-if ($PHP_JIT_ENABLE_ARG -eq "yes") {
-    if ($PHP_VERSION_ID -lt 80400) {
-        pm-echo "[WARNING] JIT in versions below PHP 8.4 is highly unstable and not recommended"
-    } else {
-        pm-echo "[WARNING] JIT in PHP 8.4 has not been tested, use it with caution"
-    }
-} else {
-    pm-echo "JIT support in OPcache won't be compiled"
-}
+$PHP_JIT_ENABLE_ARG="yes"
+pm-echo "[WARNING] JIT in PHP 8.5 may be unstable, use it with caution"
 
 if ($env:SOURCES_PATH -ne $null) {
     $BASE_PATH=$env:SOURCES_PATH
@@ -628,9 +602,6 @@ append-file-utf8 "extension=php_crypto.dll" $php_ini
 append-file-utf8 "extension=php_libdeflate.dll" $php_ini
 append-file-utf8 "extension=php_encoding.dll" $php_ini
 append-file-utf8 "igbinary.compact_strings=0" $php_ini
-if ($PHP_VERSION_ID -lt 80500) {
-    append-file-utf8 "zend_extension=php_opcache.dll" $php_ini
-}
 append-file-utf8 "opcache.enable=1" $php_ini
 append-file-utf8 "opcache.enable_cli=1" $php_ini
 append-file-utf8 "opcache.save_comments=1" $php_ini

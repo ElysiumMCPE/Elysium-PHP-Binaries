@@ -1,100 +1,101 @@
 #!/usr/bin/env bash
-# Empaqueta bin/ en .tar.gz Y .zip, garantizando que ninguna lib .so se pierda
-# ni quede vacia al descomprimir en cualquier lado (FileZilla, Windows, cPanel, etc.).
+# Packages bin/ into a .tar.gz and a matching .zip, guaranteeing that no shared
+# library is lost or left empty when extracted with any tool (FileZilla, Windows
+# Explorer, cPanel, etc.).
 #
-# Uso: ./package.sh <nombre-salida.tar.gz> [directorio=bin]
-#   ej: ./package.sh PHP-8.4-Linux-x86_64-PM5.tar.gz
+# Usage: ./package.sh <output.tar.gz> [directory=bin]
+#   e.g. ./package.sh PHP-8.5-Linux-x86_64-PM5.tar.gz
 #
-# PROBLEMA QUE RESUELVE:
-#   Las libs dinamicas viven como CADENA DE SYMLINKS:
-#       libssl.so -> libssl.so.3 -> libssl.so.3.0.x   (solo el ultimo es un archivo real)
-#   El tarball conserva los symlinks, pero al descomprimir con herramientas que NO
-#   soportan symlinks (FileZilla, explorador de Windows, cPanel, zip sin -y, etc.)
-#   cada symlink se convierte en un archivo de 0 bytes:
-#       - php arranca con "File too short" (el linker abre el .so de 0 bytes), o
+# PROBLEM:
+#   Shared libraries are installed as chains of symlinks:
+#       libssl.so -> libssl.so.3 -> libssl.so.3.0.x   (only the last one is a real file)
+#   The tarball preserves the symlinks, but tools that do not support them
+#   (FileZilla, Windows Explorer, cPanel, zip without -y, ...) turn every symlink
+#   into a zero-byte file, which leads to:
+#       - "File too short" when the dynamic linker opens an empty .so, or
 #       - "libXXX.so.NN: cannot open shared object file: No such file or directory"
 #
-# SOLUCION (doble):
-#   1) Dentro del TAR, las cadenas de symlinks se convierten en HARDLINKS al archivo
-#      real. Un hardlink apunta al mismo inodo/datos: al descomprimir en cualquier
-#      sistema se materializa como un archivo NORMAL con el contenido completo del
-#      .so. El loader dinámico resuelve libssl.so.3 sin importar que sea hardlink
-#      o symlink. (Antes solo se verificaba que fueran symlinks, no que sirvieran.)
-#   2) Se genera tambien un .zip GEMELO con el mismo contenido. El formato zip NO
-#      soporta symlinks/hardlinks en extractores comunes, pero como ahora todo es
-#      un archivo normal con datos, el zip queda completo y usable. El .zip es la
-#      descarga recomendada para usuarios de FileZilla/Windows/cPanel.
+# SOLUTION:
+#   1) Inside the tarball, symlink chains are replaced with hardlinks to the real
+#      file. A hardlink shares the same data, so every name is extracted as a
+#      regular file with the full library contents. The dynamic linker resolves
+#      libssl.so.3 the same way whether it is a hardlink or a symlink.
+#   2) A matching .zip with the same contents is generated. Common zip extractors
+#      do not handle symlinks or hardlinks, but since every name is now a regular
+#      file with real data, the archive is complete and usable. The .zip is the
+#      recommended download for FileZilla, Windows and cPanel users.
 #
-# Reglas clave:
-#  - se comprueba ANTES de empaquetar que no haya symlinks rotos
-#  - se comprueba DESPUES (extrayendo en un tmp) que cada .so/.dylib extraido tenga
-#    el MISMO tamano y checksum que el original => no hay archivos vacios ni truncados
+# Safety checks:
+#  - before packaging, fail if any symlink is broken
+#  - after packaging, extract into a temporary directory and verify that every
+#    .so/.dylib has the same size and sha256 as the original, so no file can be
+#    empty or truncated
 set -euo pipefail
 
-OUT_TAR="${1:?Uso: $0 <salida.tar.gz> [directorio]}"
+OUT_TAR="${1:?Usage: $0 <output.tar.gz> [directory]}"
 SRC="${2:-bin}"
 OUT_ZIP="${OUT_TAR%.tar.gz}.zip"
 
 if [ ! -d "$SRC" ]; then
-	echo "[package] ERROR: no existe el directorio '$SRC'" >&2
+	echo "[package] ERROR: directory '$SRC' does not exist" >&2
 	exit 1
 fi
 
-echo "[package] Preparando $SRC (symlinks -> hardlinks) ..."
+echo "[package] Preparing $SRC (symlinks -> hardlinks) ..."
 
-# 1) Symlinks rotos = libs que se perderian. Abortar.
+# 1) A broken symlink means a missing library. Abort.
 BROKEN="$(find "$SRC" -xtype l 2>/dev/null || true)"
 if [ -n "$BROKEN" ]; then
-	echo "[package] ERROR: symlinks rotos detectados (apuntan a algo que no existe):" >&2
+	echo "[package] ERROR: broken symlinks detected (target does not exist):" >&2
 	echo "$BROKEN" >&2
 	exit 1
 fi
 
 NUM_LINKS="$(find "$SRC" -type l | wc -l)"
 NUM_SO="$(find "$SRC" \( -name '*.so' -o -name '*.so.*' -o -name '*.dylib' -o -name '*.dylib.*' \) ! -type l | wc -l)"
-echo "[package] symlinks: $NUM_LINKS | archivos .so/.dylib reales: $NUM_SO"
+echo "[package] symlinks: $NUM_LINKS | real .so/.dylib files: $NUM_SO"
 
-# 2) Convertir cada cadena de symlinks en HARDLINKS al destino real.
-#    Un hardlink se extrae como archivo normal (con todo su contenido) en
-#    cualquier sistema, evitando los temidos .so de 0 bytes.
-#    Nota: find -type l no sigue symlinks, asi que no hay riesgo de tocar el real.
+# 2) Replace every symlink with a hardlink to its real target.
+#    A hardlink is extracted as a regular file with full contents on any system,
+#    which avoids zero-byte .so files.
+#    Note: find -type l does not follow symlinks, so the real files are never touched.
 LINKS_LIST="$(mktemp)"
 find "$SRC" -type l -print0 | sort -z > "$LINKS_LIST"
 while IFS= read -r -d '' link; do
 	target="$(readlink "$link")"
 	case "$target" in
-		/*) echo "[package] ERROR: symlink absoluto no soportado: $link -> $target" >&2; exit 1 ;;
+		/*) echo "[package] ERROR: absolute symlinks are not supported: $link -> $target" >&2; exit 1 ;;
 	esac
 	dir="$(dirname "$link")"
 	resolved="$(cd "$dir" && readlink -m "$target")"
 	if [ ! -f "$resolved" ]; then
-		echo "[package] ERROR: el destino del symlink no es un archivo regular: $link -> $target" >&2
+		echo "[package] ERROR: symlink target is not a regular file: $link -> $target" >&2
 		exit 1
 	fi
 	rm "$link"
 	ln "$resolved" "$link"   # hardlink
 done < "$LINKS_LIST"
 rm -f "$LINKS_LIST"
-echo "[package] $(find "$SRC" -type l | wc -l) symlinks restantes; $(find "$SRC" -type l -links 1 -o -type f -links +1 | wc -l) archivos enlazados"
+echo "[package] $(find "$SRC" -type l | wc -l) symlinks remaining; $(find "$SRC" -type l -links 1 -o -type f -links +1 | wc -l) hardlinked files"
 
-# 3) Empaquetar .tar.gz. NUNCA usar -h / --dereference aqui: los hardlinks ya
-#    comparten inodo y tar los guarda como multiplos enlaces al mismo dato.
-#    --numeric-owner evita depender de usuarios locales del runner.
+# 3) Create the .tar.gz. Never use -h / --dereference here: the hardlinks already
+#    share an inode and tar stores them as multiple links to the same data.
+#    --numeric-owner avoids depending on local users of the build runner.
 tar --numeric-owner -czf "$OUT_TAR" "$SRC"
 
-# 4) Empaquetar .zip gemelo (recomendado para FileZilla / Windows / cPanel).
-#    Todos los .so son archivos normales => el zip no puede dejarlos vacios.
+# 4) Create the matching .zip (recommended for FileZilla / Windows / cPanel).
+#    Every .so is a regular file, so the zip cannot contain empty libraries.
 if command -v zip >/dev/null 2>&1; then
 	rm -f "$OUT_ZIP"
 	zip -q -r "$OUT_ZIP" "$SRC"
-	echo "[package] zip gemelo: $OUT_ZIP ($(du -h "$OUT_ZIP" | cut -f1))"
+	echo "[package] matching zip: $OUT_ZIP ($(du -h "$OUT_ZIP" | cut -f1))"
 else
-	echo "[package] AVISO: 'zip' no disponible; se omite el .zip gemelo" >&2
+	echo "[package] WARNING: 'zip' is not available; skipping the matching .zip" >&2
 fi
 
-# 5) Verificar el resultado: extraer en un dir temporal y comparar el CONTENIDO
-#    de cada .so/.dylib (tamano + sha256) contra el original.
-#    Esto detecta archivos vacios o truncados, que antes pasaban desapercibidos.
+# 5) Verify the result: extract into a temporary directory and compare the
+#    contents (size + sha256) of every .so/.dylib against the original.
+#    This catches empty or truncated files.
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 mkdir "$TMP/tar" "$TMP/zip"
@@ -104,30 +105,30 @@ EXPECTED="$(cd "$SRC" && find . \( -name '*.so' -o -name '*.so.*' -o -name '*.dy
 GOT_TAR="$(cd "$TMP/tar/$SRC" && find . \( -name '*.so' -o -name '*.so.*' -o -name '*.dylib' -o -name '*.dylib.*' \) -type f -print0 | sort -z | xargs -0 sha256sum)"
 
 if [ "$EXPECTED" != "$GOT_TAR" ]; then
-	echo "[package] ERROR: el contenido de las libs en el tarball NO coincide con el original" >&2
+	echo "[package] ERROR: library contents in the tarball do not match the original" >&2
 	diff <(echo "$EXPECTED") <(echo "$GOT_TAR") >&2 || true
 	exit 1
 fi
-echo "[package] tar OK: $NUM_SO libs verificadas por sha256 (sin archivos vacios ni truncados)"
+echo "[package] tar OK: $NUM_SO libraries verified by sha256 (no empty or truncated files)"
 
 if [ -f "$OUT_ZIP" ]; then
-	(unzip -q -o "$OUT_ZIP" -d "$TMP/zip") || { echo "[package] ERROR: el .zip no se puede extraer" >&2; exit 1; }
+	(unzip -q -o "$OUT_ZIP" -d "$TMP/zip") || { echo "[package] ERROR: the .zip cannot be extracted" >&2; exit 1; }
 	GOT_ZIP="$(cd "$TMP/zip/$SRC" && find . \( -name '*.so' -o -name '*.so.*' -o -name '*.dylib' -o -name '*.dylib.*' \) -type f -print0 | sort -z | xargs -0 sha256sum)"
 	if [ "$EXPECTED" != "$GOT_ZIP" ]; then
-		echo "[package] ERROR: el contenido de las libs en el .zip NO coincide con el original" >&2
+		echo "[package] ERROR: library contents in the .zip do not match the original" >&2
 		diff <(echo "$EXPECTED") <(echo "$GOT_ZIP") >&2 || true
 		exit 1
 	fi
-	echo "[package] zip OK: $NUM_SO libs verificadas por sha256"
+	echo "[package] zip OK: $NUM_SO libraries verified by sha256"
 fi
 
-# 6) En el tarball, las antiguas cadenas de symlinks ahora son hardlinks (mismos
-#    datos, varios nombres). Verificar que ningun link quedo roto tras extraer.
+# 6) In the tarball the former symlink chains are now hardlinks (same data,
+#    several names). Verify that no link is broken after extraction.
 BROKEN_AFTER="$(find "$TMP/tar/$SRC" -xtype l 2>/dev/null || true)"
 if [ -n "$BROKEN_AFTER" ]; then
-	echo "[package] ERROR: symlinks rotos despues de extraer:" >&2
+	echo "[package] ERROR: broken symlinks after extraction:" >&2
 	echo "$BROKEN_AFTER" >&2
 	exit 1
 fi
 
-echo "[package] OK -> $OUT_TAR ($(du -h "$OUT_TAR" | cut -f1)) - $NUM_SO libs verificadas, symlinks convertidos a hardlinks"
+echo "[package] OK -> $OUT_TAR ($(du -h "$OUT_TAR" | cut -f1)) - $NUM_SO libraries verified, symlinks converted to hardlinks"

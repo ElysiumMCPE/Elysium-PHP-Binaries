@@ -1,4 +1,4 @@
-name: Build and publish PHP 8.4 binaries
+name: Build and publish PHP 8.5 binaries
 
 on:
   push:
@@ -12,18 +12,18 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Solo PHP 8.4 para PocketMine-MP 5. Las demas versiones se quitaron a proposito.
-  build-php-8-4:
-    name: PM5 - PHP 8.4
+  # PHP 8.5 is the only version built for PocketMine-MP 5.
+  build-php-8-5:
+    name: PM5 - PHP 8.5
     uses: ./.github/workflows/main-pm-matrix.yml
     with:
       pm-version-major: 5
-      php-version-base: "8.4"
+      php-version-base: "8.5"
     secrets: inherit
 
   publish-archive-release:
     name: Publish archive release
-    needs: [build-php-8-4]
+    needs: [build-php-8-5]
     runs-on: ubuntu-22.04
     if: ${{ github.ref_name == 'stable' && github.ref_type == 'branch' && !contains(github.event.head_commit.message, '[no release]') }}
     permissions:
@@ -39,8 +39,8 @@ jobs:
         run: |
           echo "Built by: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" >> changelog.md
           echo "Build number: ${{ github.run_number }}" >> changelog.md
-          echo -e "\n\nPHP 8.4 con ext-ffi. Linux x86_64, Linux arm64 (Azure Cobalt / Neoverse N2) y Android arm64 (estatico)." >> changelog.md
-          echo -e "\nIMPORTANTE: descarga el .zip (no el .tar.gz) si vas a subir los archivos por FileZilla/Windows/cPanel: el .zip no puede dejarte libs .so vacias." >> changelog.md
+          echo -e "\n\nPHP 8.5 with ext-ffi. Linux x86_64, Linux arm64 (Azure Cobalt / Neoverse N2) and Android arm64 (static)." >> changelog.md
+          echo -e "\nIMPORTANT: download the .zip (not the .tar.gz) if you upload the files with FileZilla, Windows or cPanel: the .zip cannot leave you with empty .so libraries." >> changelog.md
 
       - name: Create release
         uses: ncipollo/release-action@v1.20.0
@@ -48,22 +48,22 @@ jobs:
           artifacts: |
             ${{ github.workspace }}/*PHP-*-PM*/*.tar.gz
             ${{ github.workspace }}/*PHP-*-PM*/*.zip
-          name: PHP 8.4 (Build ${{ github.run_number }}) - Archive
+          name: PHP 8.5 (Build ${{ github.run_number }}) - Archive
           tag: php-build-${{ github.run_number }}
           commit: ${{ github.sha }}
           allowUpdates: false
           bodyFile: ${{ github.workspace }}/changelog.md
 
   # ---------------------------------------------------------------------------
-  # Publica los binarios compilados dentro del propio repo, en la rama 'binarios'.
-  # Cada build reemplaza COMPLETAMENTE el contenido anterior (los binarios viejos se
-  # eliminan) pero mantiene README, workflows y demas archivos de la rama.
-  # Los tarballs incluyen las libs como hardlinks (package.sh), asi que aunque
-  # GitHub los muestre como carpetas normales, ninguna lib .so se pierde ni queda vacia.
+  # Publishes the compiled binaries to the 'binarios' branch of this repository.
+  # Every build completely replaces the previous binaries while keeping the README,
+  # workflows and other non-generated files on that branch.
+  # The tarballs contain the libraries as hardlinks (see package.sh), so no .so file
+  # is lost or left empty when the branch is browsed or downloaded.
   # ---------------------------------------------------------------------------
   publish-binaries-branch:
-    name: Publish binaries to binarios branch
-    needs: [build-php-8-4]
+    name: Publish binaries to the binarios branch
+    needs: [build-php-8-5]
     runs-on: ubuntu-22.04
     if: ${{ github.ref_name == 'stable' && github.ref_type == 'branch' && !contains(github.event.head_commit.message, '[no binaries]') }}
     permissions:
@@ -79,17 +79,17 @@ jobs:
         run: |
           set -e
           mkdir -p payload
-          # Z-* = tarballs de simbolos de depuracion: pueden superar los 100 MB por
-          # archivo y romperian el push a la rama; no aportan libs ni binario ejecutable.
+          # Z-* tarballs hold debugging symbols: they can exceed 100 MB per file,
+          # which would break the push, and they contain no libraries or executables.
           find artifacts -name '*PHP-*-PM*.tar.gz' ! -name 'Z-*' -print0 | while IFS= read -r -d '' f; do
             artifact_dir="$(basename "$(dirname "$f")")"
-            echo "Extrayendo $f -> payload/$artifact_dir"
+            echo "Extracting $f -> payload/$artifact_dir"
             mkdir -p "payload/$artifact_dir"
             tar -xzf "$f" -C "payload/$artifact_dir"
           done
           find payload -maxdepth 2 -type d | sort
 
-      - name: Push binaries to binarios branch
+      - name: Push binaries to the binarios branch
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -100,24 +100,24 @@ jobs:
           git clone --depth 1 --branch binarios "https://x-access-token:${GITHUB_TOKEN}@${GITHUB_SERVER_URL#https://}/$GITHUB_REPOSITORY.git" binarios-repo || \
             git clone --depth 1 "https://x-access-token:${GITHUB_TOKEN}@${GITHUB_SERVER_URL#https://}/$GITHUB_REPOSITORY.git" binarios-repo
           cd binarios-repo
-          if [ ! -d .git ]; then echo "ERROR: clone fallo"; exit 1; fi
+          if [ ! -d .git ]; then echo "ERROR: clone failed"; exit 1; fi
           if git rev-parse --verify -q origin/binarios >/dev/null; then
             git checkout binarios
           else
             git checkout --orphan binarios
             git rm -rf --ignore-unmatch -q . || true
-            echo "# Binarios compilados" > README.md
+            echo "# Compiled binaries" > README.md
             echo >> README.md
-            echo "Esta rama la genera automaticamente el workflow de CI (job publish-binaries-branch)." >> README.md
-            echo "Cada build borra los binarios anteriores y sube los nuevos. No editar a mano." >> README.md
+            echo "This branch is generated automatically by the CI workflow (job publish-binaries-branch)." >> README.md
+            echo "Each build deletes the previous binaries and uploads the new ones. Do not edit by hand." >> README.md
           fi
-          # Borrar SOLO el contenido generado anterior; conservar README, workflows, etc.
+          # Delete only the previously generated content; keep README, workflows, etc.
           find . -mindepth 1 -maxdepth 1 ! -name '.git' ! -name 'README.md' ! -name '.github' -exec rm -rf {} +
           cp -a "${{ github.workspace }}/payload/." .
           git add -A
           if git diff --cached --quiet; then
-            echo "Sin cambios que publicar"
+            echo "Nothing to publish"
           else
-            git commit -m "CI: binarios PHP 8.4 build ${{ github.run_number }} (${{ github.sha }})"
+            git commit -m "CI: PHP 8.5 binaries build ${{ github.run_number }} (${{ github.sha }})"
             git push origin binarios
           fi

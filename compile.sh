@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Solo PHP 8.4 (las demas versiones fueron removidas a proposito)
-PHP_VERSIONS=("8.4.16")
+# PHP 8.5 is the only supported version.
+PHP_VERSIONS=("8.5.13")
 
 #### NOTE: Tags with "v" prefixes behave weirdly in the GitHub API. They'll be stripped in some places but not others.
 #### Use commit hashes to avoid this.
@@ -30,7 +30,7 @@ EXT_YAML_VERSION="2.3.0"
 EXT_LEVELDB_VERSION="88071eb1b1eae96af043229104b9d813f7cbe40c" #release not tagged
 EXT_CHUNKUTILS2_VERSION="0.3.5"
 EXT_XDEBUG_VERSION="3.5.0"
-EXT_IGBINARY_VERSION="3.2.16"
+EXT_IGBINARY_VERSION="3.2.17RC1"
 EXT_CRYPTO_VERSION="999b3c7edbc7f8ca4fdeb0bb4bbae488ad0daf07" #release not tagged
 EXT_RECURSIONGUARD_VERSION="0.1.0"
 EXT_LIBDEFLATE_VERSION="0.2.1"
@@ -38,8 +38,6 @@ EXT_MORTON_VERSION="0.1.2"
 EXT_XXHASH_VERSION="0.2.0"
 EXT_ARRAYDEBUG_VERSION="0.2.1"
 EXT_ENCODING_VERSION="1.0.0"
-
-EXT_IGBINARY_VERSION_PHP85="3.2.17RC1"
 
 function write_out {
 	echo "[$1] $2"
@@ -267,7 +265,7 @@ function php_version_id {
 PREFERRED_PHP_VERSION_BASE=""
 case $PM_VERSION_MAJOR in
 	5)
-		PREFERRED_PHP_VERSION_BASE="8.4"
+		PREFERRED_PHP_VERSION_BASE="8.5"
 		;;
 	"")
 		write_error "Please specify PocketMine-MP major version target with -P (e.g. -P5)"
@@ -298,28 +296,15 @@ done
 
 if [ "$PHP_VERSION" == "" ]; then
 	write_error "Unsupported PHP base version $PHP_VERSION_BASE"
-	write_error "Este build solo soporta PHP 8.4 (ej: -z 8.4)"
+	write_error "This build only supports PHP 8.5 (e.g. -z 8.5)"
 	exit 1
 fi
 
 PHP_VERSION_ID=$(php_version_id "$PHP_VERSION")
 write_out "opt" "Selected PHP $PHP_VERSION ($PHP_VERSION_ID)"
 
-if [ $PHP_VERSION_ID -ge 80500 ]; then
-  EXT_IGBINARY_VERSION="$EXT_IGBINARY_VERSION_PHP85"
-fi
-if [ $PHP_VERSION_ID -ge 80400 ]; then
-  HAVE_OPCACHE_JIT="yes"
-fi
-if [ "$HAVE_OPCACHE_JIT" == "yes" ]; then
-  if [ $PHP_VERSION_ID -lt 80400 ]; then
-    write_out "WARNING" "JIT in versions below PHP 8.4 is highly unstable and not recommended"
-  else
-    write_out "WARNING" "JIT in PHP 8.4+ may be unstable, use it with caution"
-  fi
-else
-  write_out "INFO" "JIT support in OPcache won't be compiled"
-fi
+HAVE_OPCACHE_JIT="yes"
+write_out "WARNING" "JIT in PHP 8.5 may be unstable, use it with caution"
 
 #Needed to use aliases
 shopt -s expand_aliases
@@ -429,13 +414,13 @@ else
 		OPENSSL_TARGET="linux-x86_64"
 		write_out "INFO" "Compiling for Linux x86_64"
 	elif [[ "$COMPILE_TARGET" == "linux-arm64-cobalt" ]]; then
-		# Azure Cobalt 100 = Arm Neoverse N2 (ARMv9.0-A). Compilacion NATIVA en un host aarch64 glibc.
+		# Azure Cobalt 100 = Arm Neoverse N2 (ARMv9.0-A). Native compilation on an aarch64 glibc host.
 		if [ "$(uname -m)" != "aarch64" ]; then
-			write_error "linux-arm64-cobalt debe compilarse en un host aarch64 (esto NO es cross-compile)"
+			write_error "linux-arm64-cobalt must be built on an aarch64 host (cross-compiling is not supported)"
 			exit 1
 		fi
-		# -mcpu=neoverse-n2 implica -march y -mtune correctos para N2.
-		# Si el gcc es muy viejo y no lo conoce, el test de mas abajo cae a armv8.2-a.
+		# -mcpu=neoverse-n2 implies the correct -march and -mtune values for N2.
+		# If the compiler is too old to recognise it, the check below falls back to armv8.2-a.
 		[ -z "$march" ] && march="armv8.5-a";
 		[ -z "$mtune" ] && mtune=neoverse-n2;
 		GMP_ABI="64"
@@ -489,11 +474,6 @@ else
 fi
 
 if [ "$DO_STATIC" == "yes" ]; then
-    if [ "$PHP_VERSION_ID" -lt 80500 ]; then
-		HAVE_OPCACHE="no"
-		HAVE_OPCACHE_JIT="no"
-		write_out "warning" "OPcache cannot be used on static builds prior to PHP 8.5; this may have a negative effect on performance"
-	fi
 	if [ "$FSANITIZE_OPTIONS" != "" ]; then
 		write_out "warning" "Sanitizers cannot be used on static builds"
 	fi
@@ -1270,15 +1250,9 @@ if [ "$IS_CROSSCOMPILE" == "yes" ]; then
 			export LIBS="$LIBS -lpthread -ldl -lresolv"
 		else
 			#workarounds for musl 1.2.5
-			if [ "$PHP_VERSION_ID" -lt 80400 ]; then
-				sed -i=".backup" 's/cookie_io_functions_use_off64_t=yes/cookie_io_functions_use_off64_t=no/' ./configure
-				export ac_cv_pread=yes
-				export ac_cv_pwrite=yes
-			else
-				export php_cv_type_cookie_off64_t=no
-				export php_cv_func_pread=yes
-				export php_cv_func_pwrite=yes
-			fi
+			export php_cv_type_cookie_off64_t=no
+			export php_cv_func_pread=yes
+			export php_cv_func_pwrite=yes
 			export LIBS="$LIBS -lpthread -lresolv"
 		fi
 	else
@@ -1449,9 +1423,6 @@ if [ -n "$cafile" ]; then
 fi
 
 if [ "$HAVE_OPCACHE" == "yes" ]; then
-	if [ "$PHP_VERSION_ID" -lt 80500 ]; then
-		echo "zend_extension=opcache.so" >> "$INSTALL_DIR/bin/php.ini"
-	fi
 	echo "opcache.enable=1" >> "$INSTALL_DIR/bin/php.ini"
 	echo "opcache.enable_cli=1" >> "$INSTALL_DIR/bin/php.ini"
 	echo "opcache.save_comments=1" >> "$INSTALL_DIR/bin/php.ini"
@@ -1536,19 +1507,19 @@ if [ "$SEPARATE_SYMBOLS" != "no" ]; then
 	write_done
 fi
 
-#<<<PASO 4: limpiar .so vacios y rehacer symlinks>>>
-#El paso de separar simbolos strippea las libs. Las cadenas de symlinks
-#(libssl.so -> libssl.so.3 -> libssl.so.3.0.x) solo tienen datos reales en el
-#ultimo nombre; los demas pueden quedar como Archivos NULOS de 0 bytes. Si se
-#empaquetan asi, al descomprimir en otro lado dan "File too short" o "not found".
-#Los quitamos y devolvemos a cada nombre su forma correcta: symlink al archivo real.
+#<<<STEP 4: remove empty .so files and restore symlinks>>>
+#Splitting debug symbols strips the libraries. In a symlink chain
+#(libssl.so -> libssl.so.3 -> libssl.so.3.0.x) only the last name holds real data;
+#the others can end up as zero-byte files. Packaged that way, they fail after
+#extraction with "File too short" or "not found".
+#Remove them and give each name back its proper form: a symlink to the real file.
 while IFS= read -r -d '' file; do
 	if [ -f "$file" ] && [ ! -s "$file" ] && [ ! -L "$file" ]; then
 		rm -f "$file"
 	fi
 done < <(find "$INSTALL_DIR" \( -name '*.so' -o -name '*.so.*' -o -name '*.dylib' -o -name '*.dylib.*' \) -print0)
-#Si el strip se llevo el archivo real (rename del linker), el link quedaria roto:
-#restaurarlo desde bin-debug (que conserva las libs completas, sin strip).
+#If stripping removed the real file (linker rename), the link would be broken:
+#restore it from bin-debug, which keeps the full, unstripped libraries.
 while IFS= read -r -d '' link; do
 	target="$(readlink "$link")"
 	case "$target" in /*) continue ;; esac
@@ -1560,17 +1531,17 @@ while IFS= read -r -d '' link; do
 			ln -f "$SYMBOLS_DIR/$rel" "$link" 2>> "$DIR/install.log" || cp "$SYMBOLS_DIR/$rel" "$link" 2>> "$DIR/install.log"
 		else
 			rm -f "$link"
-			echo "AVISO: $link quedo roto (sin copia en bin-debug)" >> "$DIR/install.log"
+			echo "WARNING: $link is broken (no copy in bin-debug)" >> "$DIR/install.log"
 		fi
 	fi
 done < <(find "$INSTALL_DIR" \( -name '*.so' -o -name '*.so.*' -o -name '*.dylib' -o -name '*.dylib.*' \) -type l -print0)
 if [ "$(find "$INSTALL_DIR" \( -name '*.so' -o -name '*.so.*' -o -name '*.dylib' \) ! -type l -empty | wc -l)" -ne 0 ]; then
-	echo "ERROR: quedan .so vacios en $INSTALL_DIR:" >> "$DIR/install.log"
+	echo "ERROR: empty .so files remain in $INSTALL_DIR:" >> "$DIR/install.log"
 	find "$INSTALL_DIR" \( -name '*.so' -o -name '*.so.*' -o -name '*.dylib' \) ! -type l -empty >> "$DIR/install.log"
 	exit 1
 fi
-echo "[empaquetado] 0 bytes limpiados y symlinks rehechos: $(find "$INSTALL_DIR" \( -name '*.so' -o -name '*.so.*' \) -type l | wc -l) links"
-#<<<FIN PASO 4>>>
+echo "[package] Zero-byte files removed and symlinks restored: $(find "$INSTALL_DIR" \( -name '*.so' -o -name '*.so.*' \) -type l | wc -l) links"
+#<<<END STEP 4>>>
 
 date >> "$DIR/install.log" 2>&1
 write_out "PocketMine" "You should start the server now using \"./start.sh\"."

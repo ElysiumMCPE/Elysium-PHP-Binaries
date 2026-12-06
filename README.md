@@ -1,67 +1,53 @@
-# PHP 8.4 (+FFI) build scripts for PocketMine-MP — fork "Infinity"
+# PHP 8.5 (+FFI) build scripts for PocketMine-MP
 
-Este fork compila **solamente PHP 8.4** con **ext-ffi** para 3 targets:
+This repository builds **PHP 8.5 only**, with **ext-ffi**, for three targets:
 
-| Target | Comando | Tipo | Runner CI |
+| Target | Command | Type | CI runner |
 |--------|---------|------|-----------|
-| Linux x86_64 | `./compile.sh -t linux64 -j4 -P5 -D` | dinamico (.so + symlinks) | `ubuntu-22.04` |
-| Linux arm64 **Cobalt** (Azure Cobalt 100 / Neoverse N2) | `./compile.sh -t linux-arm64-cobalt -j4 -P5 -D` | dinamico, **nativo** (compilar en un host aarch64) | `ubuntu-22.04-arm` |
-| Android arm64 | `./compile.sh -t android-aarch64 -x -j4 -P5 -D` | **estatico** (musl, cross-compile) | `ubuntu-22.04` |
+| Linux x86_64 | `./compile.sh -t linux64 -j4 -P5 -D` | dynamic (.so + symlinks) | `ubuntu-22.04` |
+| Linux arm64 **Cobalt** (Azure Cobalt 100 / Neoverse N2) | `./compile.sh -t linux-arm64-cobalt -j4 -P5 -D` | dynamic, **native** (build on an aarch64 host) | `ubuntu-22.04-arm` |
+| Android arm64 | `./compile.sh -t android-aarch64 -x -j4 -P5 -D` | **static** (musl, cross-compiled) | `ubuntu-22.04` |
 
-Windows y macOS fueron removidos. Las demas versiones de PHP (8.1/8.2/8.3/8.5) tambien.
+macOS builds and every PHP version other than 8.5 are not supported.
 
 ## FFI
-- `libffi 3.4.8` se compila junto con el resto de librerias y PHP se configura con `--with-ffi`.
-- `php.ini` se genera con `ffi.enable=true` (el default de PHP es `preload`, que **no** funciona desde plugins).
-- FFI queda compilado dentro del binario: no hace falta `extension=ffi`.
-- Compruebalo: `bin/php7/bin/php -m | grep -i ffi`
+- `libffi 3.4.8` is built together with the other libraries and PHP is configured with `--with-ffi`.
+- `php.ini` is generated with `ffi.enable=true` (PHP's default is `preload`, which does **not** work from plugins).
+- FFI is compiled into the binary, so `extension=ffi` is not needed.
+- Verify with: `bin/php7/bin/php -m | grep -i ffi`
 
-## Empaquetado: nada de libs .so vacías
-Usa `./package.sh <salida.tar.gz> [dir]` en vez de `tar` a mano. Lo que hace:
+## Packaging: no empty .so libraries
+Use `./package.sh <output.tar.gz> [dir]` instead of calling `tar` directly. It:
 
-1. Aborta si hay symlinks rotos (una lib que se perdería).
-2. **Convierte las cadenas de symlinks en hardlinks** (`libffi.so -> libffi.so.8 -> libffi.so.8.x.y`:
-   solo el último nombre es un archivo real; los demás apuntan a él). Con hardlinks, todos los nombres
-   son el mismo archivo con contenido completo. Así, aunque el extractor no soporte symlinks
-   (FileZilla, Windows, cPanel...), ninguna `.so` queda vacía ni desaparece: se extrae como archivo
-   normal y `ld` la resuelve igual.
-3. Genera también un **`.zip` gemelo** con el mismo contenido (descarga recomendada para
-   FileZilla/Windows/cPanel).
-4. Verifica el resultado extrayendo tar y zip en temporales y comparando **sha256 de cada `.so`**
-   contra el original: si alguna quedara vacía o truncada, el build falla en CI y no se publica.
+1. Aborts if there are broken symlinks (a library would be lost).
+2. **Replaces symlink chains with hardlinks** (`libffi.so -> libffi.so.8 -> libffi.so.8.x.y`: only the
+   last name is a real file, the others point to it). With hardlinks every name is the same file with
+   its full contents, so even extractors without symlink support (FileZilla, Windows, cPanel, ...)
+   produce regular files and no `.so` ends up empty or missing; `ld` resolves them the same way.
+3. Also creates a matching **`.zip`** with the same contents (recommended download for
+   FileZilla, Windows and cPanel).
+4. Verifies the result by extracting the tarball and the zip into temporary directories and comparing the
+   **sha256 of every `.so`** with the original. If any file is empty or truncated, the CI build fails and
+   nothing is published.
 
-### Binarios en el repo (rama `binarios`)
-Cada push a `stable` dispara el job `publish-binaries-branch`, que sube los binarios compilados a la
-rama [`binarios`](../binarios): borra los binarios anteriores, sube los nuevos y conserva README y
-workflows. Nada se descarga de releases externos: las libs viajan dentro de los tarballs y no se
-pierde ninguna.
+### Binaries in the repository (`binarios` branch)
+Every push to `stable` triggers the `publish-binaries-branch` job, which uploads the compiled binaries to the
+[`binarios`](../../tree/binarios) branch: it deletes the previous binaries, uploads the new ones and keeps the
+README and workflows. Nothing is downloaded from external releases: the libraries ship inside the tarballs, so
+none are lost.
 
-**Al descomprimir**, usa `tar -xzf` o el `.zip`. Cualquiera de los dos conserva todas las libs
-intactas; ya no depende de que tu herramienta soporte symlinks.
+**When extracting**, use `tar -xzf` or the `.zip`. Both keep every library intact and no longer depend on
+your tool supporting symlinks.
 
 ---
-(Documentacion original de pmmp/PHP-Binaries abajo)
+Original documentation from pmmp/PHP-Binaries follows.
 
 # PHP binaries & PHP build scripts for PocketMine-MP
 [![Build status](https://github.com/pmmp/php-build-scripts/actions/workflows/main.yml/badge.svg)](https://github.com/pmmp/php-build-scripts/actions/workflows/main.yml)
 
-## Prebuilt binaries
-### Actively updated "latest" URLs
-- [PM5 default](https://github.com/pmmp/PHP-Binaries/releases/tag/pm5-latest)
-- [PM5 PHP 8.2](https://github.com/pmmp/PHP-Binaries/releases/tag/pm5-php-8.2-latest) (default for PM 5.10+)
-- [PM5 PHP 8.3](https://github.com/pmmp/PHP-Binaries/releases/tag/pm5-php-8.3-latest) (not officially supported, but works in PM 5.9+)
-- [PM5 PHP 8.4](https://github.com/pmmp/PHP-Binaries/releases/tag/pm5-php-8.4-latest) (not officially supported, but works in PM 5.33+)
-
-### Legacy binaries, no longer updated
-- [PM4 PHP 8.0](https://github.com/pmmp/PHP-Binaries/releases/tag/pm4-php-8.0-latest) (default for PM 4.0+)
-- [PM4 PHP 8.1](https://github.com/pmmp/PHP-Binaries/releases/tag/pm4-php-8.1-latest) (default for PM 4.21+)
-- [PM4 PHP 8.2](https://github.com/pmmp/PHP-Binaries/releases/tag/pm4-php-8.2-latest) (never officially supported, but works in PM 4.12+)
-- [PM5 PHP 8.0](https://github.com/pmmp/PHP-Binaries/releases/tag/pm5-php-8.0-latest) (default for PM 5.0 alpha)
-- [PM5 PHP 8.1](https://github.com/pmmp/PHP-Binaries/releases/tag/pm5-php-8.1-latest) (default for PM 5.0+)
-
 ## compile.sh
 
-Bash script used to compile PHP on MacOS and Linux platforms. Make sure you have ``make autoconf automake libtool m4 wget getconf gzip bzip2 bison g++ git cmake pkg-config re2c ca-certificates``.
+Bash script used to compile PHP on Linux platforms. Make sure you have ``make autoconf automake libtool m4 wget getconf gzip bzip2 bison g++ git cmake pkg-config re2c ca-certificates``.
 
 ### Recommendations
 - If you're going to use the compiled binary only on the machine you're build it on, remove the `-t` option for best performance - this will allow the script to optimize for the current machine rather than a generic one.
@@ -73,10 +59,6 @@ Bash script used to compile PHP on MacOS and Linux platforms. Make sure you have
 - Avoid directory trees containing special (non-English) symbols. For example, `Développement` might cause issues.
 
 ### Additional notes
-#### Mac OSX (native compile)
-- Most dependencies can be installed using Homebrew
-- You will additionally need `glibtool` (GNU libtool, xcode libtool won't work)
-
 #### Android 64-bit (cross-compile)
 - Only aarch64 targets are supported for Android cross-compile.
 - The `aarch64-linux-musl` toolchain is required. You can compile and install it using https://github.com/pmmp/musl-cross-make (PMMP fork includes musl-libc patches for DNS resolver config path and increasing stack size limit for LevelDB)
@@ -95,15 +77,13 @@ Bash script used to compile PHP on MacOS and Linux platforms. Make sure you have
 | -v           | Enable Valgrind support in PHP                                                                              |
 | -x           | Specifies we are doing cross-compile                                                                        |
 | -P           | Set target to the specified major PocketMine-MP version specified (currently only `5` is supported)         |
-| -z           | PHP version to build, e.g `8.2` (optional, if not specified, will be auto-selected by PM version)           |
+| -z           | PHP version to build, e.g `8.5` (optional, if not specified, will be auto-selected by PM version)           |
 
 ### Example:
 
 | Target          | Arguments                         |
 |-----------------|-----------------------------------|
 | linux64         | ``-t linux64 -j4 -P5``            |
-| linux64, PM4    | ``-t linux64 -j4 -P4``            |
-| mac64           | ``-t mac-x86-64 -j4 -P5``         |
 | android-aarch64 | ``-t android-aarch64 -x -j4 -P5`` |
 
 ## windows-compile-vs.ps1
@@ -118,7 +98,7 @@ This script doesn't accept parameters, but the following environment variables a
 | `PHP_DEBUG_BUILD`  | Disables optimisations and builds PHP with detailed debugging information (useful for debugging segfaults)|
 | `SOURCES_PATH`     | Where to put the downloaded sources for compilation                                                       |
 | `PM_VERSION_MAJOR` | Major version of PocketMine-MP to build for (currently only `5` is supported)                             |
-| `PHP_VERSION_BASE` | PHP version to build, e.g `8.2` (optional, if not specified, will be auto-selected by PM version)         |
+| `PHP_VERSION_BASE` | PHP version to build, e.g `8.5` (optional, if not specified, will be auto-selected by PM version)         |
 | `PHP_JIT_SUPPORT`  | Whether to compile with OPcache JIT, set to `1` for yes                                                   |
 
 ## For developers: Version info sources
@@ -144,7 +124,7 @@ This script doesn't accept parameters, but the following environment variables a
 
 | Link to package | Needed for | Notes |
 |:----------------|:-----------|:------|
-| [PHP](https://www.php.net/releases/?json&version=8.2) | Everything | Replace 8.2 in the URL with your chosen version |
+| [PHP](https://www.php.net/releases/?json&version=8.5) | Everything | Replace 8.5 in the URL with your chosen version |
 | [pmmpthread](https://github.com/pmmp/ext-pmmpthread/releases) | PHP threading | |
 | [yaml](https://github.com/php/pecl-file_formats-yaml/tags) | YAML config parsing | Yes, the mix of - and _ is intentional. Don't ask me. |
 | [leveldb](https://github.com/pmmp/php-leveldb/commits/pmmp-mojang-compatible/) | Bedrock world support | Custom version to provide `LEVELDB_ZLIB_RAW_COMPRESSION` support |
