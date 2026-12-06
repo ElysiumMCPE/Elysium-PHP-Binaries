@@ -1,0 +1,11 @@
+prefix=/home/runner/work/Elysium-PHP-Binaries/Elysium-PHP-Binaries/bin/php7
+exec_prefix=${prefix}
+libdir=${exec_prefix}
+includedir=${prefix}/include 
+
+Name: OpenSSL-libssl
+Description: Secure Sockets Layer and cryptography libraries
+Version: 3.6.0
+Requires.private: libcrypto
+Libs: -L${libdir} -lssl
+Cflags: -I${includedir}
